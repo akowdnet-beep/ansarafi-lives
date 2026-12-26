@@ -122,6 +122,8 @@ jobs:
           sys.exit(1)
           PY
           ls -lh src.*
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Probe opening (silence and whisper first 12 min)
         run: |
           A=$(ls src.* | head -1); ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$A"
