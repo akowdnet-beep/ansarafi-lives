@@ -130,16 +130,24 @@ jobs:
           ffmpeg -t 900 -i "$A" -af silencedetect=noise=-35dB:d=1.0 -f null - 2>&1 | grep -E 'silence_(start|end)' || true
           ffmpeg -y -t 720 -i "$A" -ac 1 -ar 16000 probe.wav
           python3 - <<'PY'
+          import os
           from faster_whisper import WhisperModel
           m=WhisperModel('base',device='cpu',compute_type='int8')
           segs,info=m.transcribe('probe.wav',language='ar',vad_filter=True)
+          segs=list(segs); start=0
           for s in segs: print(f'{s.start:.1f}-{s.end:.1f}',s.text)
+          keys=['السلام','بسم','أهلا','اهلا','مرحبا','حياكم','الاخوه','الإخوة','اخواني','إخواني']
+          for s in segs:
+              if s.start>20 and any(k in s.text for k in keys): start=int(s.start); break
+          print('START_AUTO',start)
+          open(os.environ['GITHUB_ENV'],'a').write(f'START_AUTO={start}
+')
           PY
       - name: Cut, convert and release
         if: inputs.mode == 'release'
         env: {GH_TOKEN: '${{ github.token }}', DATE: '${{ inputs.date }}', TITLE: '${{ inputs.title }}', PREFIX: '${{ inputs.prefix }}', START: '${{ inputs.start }}', URL: '${{ inputs.url }}'}
         run: |
           A=$(ls src.* | head -1); OUT="${PREFIX}-${DATE}.m4a"
-          ffmpeg -y -ss "$START" -i "$A" -vn -c:a aac -b:a 32k -ac 1 -ar 22050 -movflags +faststart "$OUT"
+          [ "$START" = "0" ] && START=${START_AUTO:-0}; echo START=$START; ffmpeg -y -ss "$START" -i "$A" -vn -c:a aac -b:a 32k -ac 1 -ar 22050 -movflags +faststart "$OUT"
           ls -lh "$OUT"; ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$OUT"
           gh release create "${PREFIX}-${DATE}" "$OUT" --title "$TITLE" --notes "Source: $URL | opening cut to second $START" || gh release upload "${PREFIX}-${DATE}" "$OUT" --clobber
