@@ -140,8 +140,7 @@ jobs:
           for s in segs:
               if s.start>20 and any(k in s.text for k in keys): start=int(s.start); break
           print('START_AUTO',start)
-          open(os.environ['GITHUB_ENV'],'a').write(f'START_AUTO={start}
-')
+          open(os.environ['GITHUB_ENV'],'a').write('START_AUTO=%d'%start+chr(10))
           PY
       - name: Cut, convert and release
         if: inputs.mode == 'release'
