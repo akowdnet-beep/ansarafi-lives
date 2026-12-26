@@ -59,7 +59,7 @@ jobs:
                   if not info.get('api'): continue
                   base=info.get('uri','').rstrip('/')
                   try:
-                      r=S.get(f'{base}/api/v1/videos/{vid}',timeout=30); print('inv',base,r.status_code)
+                      r=S.get(f'{base}/api/v1/videos/{vid}?local=true',timeout=30); print('inv',base,r.status_code)
                       if r.status_code!=200: continue
                       fmts=[f for f in r.json().get('adaptiveFormats',[]) if 'audio' in f.get('type','')]
                       fmts.sort(key=lambda f:int(f.get('bitrate',0)),reverse=True)
