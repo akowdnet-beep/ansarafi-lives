@@ -133,7 +133,7 @@ jobs:
           import os
           from faster_whisper import WhisperModel
           m=WhisperModel('base',device='cpu',compute_type='int8')
-          segs,info=m.transcribe('probe.wav',language='ar',vad_filter=True)
+          import wave,numpy as np; w=wave.open('probe.wav'); audio=np.frombuffer(w.readframes(w.getnframes()),dtype=np.int16).astype(np.float32)/32768.0; segs,info=m.transcribe(audio,language='ar',vad_filter=True)
           segs=list(segs); start=0
           for s in segs: print(f'{s.start:.1f}-{s.end:.1f}',s.text)
           keys=['السلام','بسم','أهلا','اهلا','مرحبا','حياكم','الاخوه','الإخوة','اخواني','إخواني']
