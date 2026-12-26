@@ -24,13 +24,26 @@ jobs:
           S=requests.Session(); S.headers['User-Agent']='Mozilla/5.0'
           def save(u,name='src.mp3'):
               print('TRY download',u[:120])
-              with S.get(u,stream=True,timeout=120) as r:
-                  print(r.status_code,r.headers.get('content-type'),r.headers.get('content-length'))
-                  if r.status_code!=200: return False
-                  n=0
-                  with open(name,'wb') as f:
-                      for c in r.iter_content(1<<20): f.write(c); n+=len(c)
-              print('saved',n); return n>1000000
+              n=0; total=None
+              for attempt in range(20):
+                  headers={'Range':f'bytes={n}-'} if n else {}
+                  try:
+                      with S.get(u,stream=True,timeout=120,headers=headers) as r:
+                          print(attempt,r.status_code,r.headers.get('content-type'),r.headers.get('content-length'),r.headers.get('content-range'))
+                          if r.status_code not in (200,206): return False
+                          if total is None:
+                              cr=r.headers.get('content-range','')
+                              total=int(cr.split('/')[-1]) if '/' in cr else int(r.headers.get('content-length',0))
+                          mode='ab' if n and r.status_code==206 else 'wb'
+                          if mode=='wb': n=0
+                          with open(name,mode) as f:
+                              for c in r.iter_content(1<<20): f.write(c); n+=len(c)
+                  except Exception as e:
+                      print('download err',attempt,n,e)
+                  print('saved so far',n,'total',total)
+                  if total and n>=total: break
+                  if not total and n>1000000: break
+              return n>1000000 and (not total or n>=total)
           import time
           # loader.to
           try:
