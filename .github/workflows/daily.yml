@@ -6,63 +6,94 @@ on:
       date: {description: 'Date YYYY-MM-DD', required: true}
       title: {description: Release title, required: true}
       prefix: {description: File prefix, required: true}
-      start: {description: 'Start seconds (cut opening song)', default: '0'}
+      start: {description: 'Start seconds', default: '0'}
       mode: {description: 'probe or release', default: 'probe'}
-permissions:
-  contents: write
+permissions: {contents: write}
 jobs:
   run:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install tools
-        run: |
-          pip install -U 'yt-dlp[default]' bgutil-ytdlp-pot-provider
-          curl -fsSL https://deno.land/install.sh | sh
-          echo "$HOME/.deno/bin" >> $GITHUB_PATH
-      - name: Start PO token provider
-        run: |
-          docker pull brainicism/bgutil-ytdlp-pot-provider
-          docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:4416/ping && break || sleep 2; done
-          docker ps; docker logs bgutil || true; curl -v http://127.0.0.1:4416/ping || true
-      - name: Download audio and Arabic auto-subs
+      - name: Download via alternative routes
         env: {URL: '${{ inputs.url }}'}
         run: |
-          export PATH="$HOME/.deno/bin:$PATH"
-          for c in web mweb android_vr tv web_safari default; do
-            echo "CLIENT=$c"
-            yt-dlp -v --extractor-args "youtube:player_client=$c" --extractor-args 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416' -f bestaudio --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL" && break || rm -f src.*
-          done
-          ls -lh src.*
-      - name: Probe opening (subs and silences, first 15 min)
-        run: |
-          A=$(ls src.* | grep -v '\.vtt$' | head -1); echo "AUDIO=$A"
-          ffprobe -v error -show_entries format=duration,bit_rate -of default=noprint_wrappers=1 "$A" || true
+          pip install -q requests faster-whisper
           python3 - <<'PY'
-          import glob,re
-          for f in glob.glob('src*.vtt'):
-              print('SUBS',f); seen=set(); t=0
-              for line in open(f,encoding='utf-8',errors='ignore'):
-                  m=re.match(r'(\d+):(\d+):(\d+)\.(\d+) -->',line)
-                  if m: t=int(m.group(1))*3600+int(m.group(2))*60+int(m.group(3)); continue
-                  s=re.sub(r'<[^>]+>','',line).strip()
-                  if s and t<900 and (t,s) not in seen:
-                      seen.add((t,s)); print(t,s)
+          import requests,os,re,sys,json
+          url=os.environ['URL']; vid=re.search(r'[?&]v=([\w-]+)',url).group(1)
+          S=requests.Session(); S.headers['User-Agent']='Mozilla/5.0'
+          def save(u,name='src.mp3'):
+              print('TRY download',u[:120])
+              with S.get(u,stream=True,timeout=120) as r:
+                  print(r.status_code,r.headers.get('content-type'),r.headers.get('content-length'))
+                  if r.status_code!=200: return False
+                  n=0
+                  with open(name,'wb') as f:
+                      for c in r.iter_content(1<<20): f.write(c); n+=len(c)
+              print('saved',n); return n>1000000
+          # cobalt instances
+          try:
+              data=S.get('https://cobalt.directory/api/working?type=api',timeout=30).json()
+              print('cobalt data',str(data)[:500])
+              apis=[]
+              def walk(x):
+                  if isinstance(x,dict):
+                      for k,v in x.items():
+                          if k in ('api','url','endpoint') and isinstance(v,str) and v.startswith('http'): apis.append(v)
+                          else: walk(v)
+                  elif isinstance(x,list):
+                      for v in x: walk(v)
+              walk(data); print('cobalt apis',apis[:20])
+              for api in apis[:25]:
+                  try:
+                      r=S.post(api,json={'url':url,'downloadMode':'audio','audioFormat':'mp3'},headers={'Accept':'application/json','Content-Type':'application/json'},timeout=60)
+                      print('cobalt',api,r.status_code,r.text[:300])
+                      j=r.json()
+                      if j.get('url') and save(j['url']): sys.exit(0)
+                  except Exception as e: print('cobalt err',api,e)
+          except Exception as e: print('cobalt list err',e)
+          # invidious instances
+          try:
+              inst=S.get('https://api.invidious.io/instances.json',timeout=30).json()
+              for name,info in inst:
+                  if not info.get('api'): continue
+                  base=info.get('uri','').rstrip('/')
+                  try:
+                      r=S.get(f'{base}/api/v1/videos/{vid}',timeout=30); print('inv',base,r.status_code)
+                      if r.status_code!=200: continue
+                      fmts=[f for f in r.json().get('adaptiveFormats',[]) if 'audio' in f.get('type','')]
+                      fmts.sort(key=lambda f:int(f.get('bitrate',0)),reverse=True)
+                      if fmts and save(fmts[0]['url'],'src.m4a'): sys.exit(0)
+                  except Exception as e: print('inv err',base,e)
+          except Exception as e: print('inv list err',e)
+          # piped instances
+          for base in ['https://pipedapi.kavin.rocks','https://pipedapi.adminforge.de','https://api.piped.yt','https://pipedapi.leptons.xyz','https://pipedapi-libre.kavin.rocks','https://piped-api.garudalinux.org','https://pipedapi.r4fo.com','https://pipedapi.privacy.com.de','https://api.piped.private.coffee','https://pipedapi.ducks.party']:
+              try:
+                  r=S.get(f'{base}/streams/{vid}',timeout=30); print('piped',base,r.status_code,r.text[:200])
+                  if r.status_code!=200: continue
+                  streams=r.json().get('audioStreams',[])
+                  streams.sort(key=lambda f:f.get('bitrate',0),reverse=True)
+                  if streams and save(streams[0]['url'],'src.m4a'): sys.exit(0)
+              except Exception as e: print('piped err',base,e)
+          sys.exit(1)
           PY
+          ls -lh src.*
+      - name: Probe opening (silence and whisper first 12 min)
+        run: |
+          A=$(ls src.* | head -1); ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$A"
           ffmpeg -t 900 -i "$A" -af silencedetect=noise=-35dB:d=1.0 -f null - 2>&1 | grep -E 'silence_(start|end)' || true
+          ffmpeg -y -t 720 -i "$A" -ac 1 -ar 16000 probe.wav
+          python3 - <<'PY'
+          from faster_whisper import WhisperModel
+          m=WhisperModel('base',device='cpu',compute_type='int8')
+          segs,info=m.transcribe('probe.wav',language='ar',vad_filter=True)
+          for s in segs: print(f'{s.start:.1f}-{s.end:.1f}',s.text)
+          PY
       - name: Cut, convert and release
         if: inputs.mode == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DATE: ${{ inputs.date }}
-          TITLE: ${{ inputs.title }}
-          PREFIX: ${{ inputs.prefix }}
-          START: ${{ inputs.start }}
-          URL: ${{ inputs.url }}
+        env: {GH_TOKEN: '${{ github.token }}', DATE: '${{ inputs.date }}', TITLE: '${{ inputs.title }}', PREFIX: '${{ inputs.prefix }}', START: '${{ inputs.start }}', URL: '${{ inputs.url }}'}
         run: |
-          A=$(ls src.* | grep -v '\.vtt$' | head -1)
-          OUT="${PREFIX}-${DATE}.m4a"
+          A=$(ls src.* | head -1); OUT="${PREFIX}-${DATE}.m4a"
           ffmpeg -y -ss "$START" -i "$A" -vn -c:a aac -b:a 32k -ac 1 -ar 22050 -movflags +faststart "$OUT"
-          ls -lh "$OUT"
-          gh release create "live-${DATE}" "$OUT" --title "$TITLE" --notes "Source: $URL | opening cut to second $START"
+          ls -lh "$OUT"; ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$OUT"
+          gh release create "${PREFIX}-${DATE}" "$OUT" --title "$TITLE" --notes "Source: $URL | opening cut to second $START" || gh release upload "${PREFIX}-${DATE}" "$OUT" --clobber
