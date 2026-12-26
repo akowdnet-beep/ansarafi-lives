@@ -31,6 +31,23 @@ jobs:
                   with open(name,'wb') as f:
                       for c in r.iter_content(1<<20): f.write(c); n+=len(c)
               print('saved',n); return n>1000000
+          import time
+          # loader.to
+          try:
+              r=S.get('https://loader.to/api/download.php',params={'format':'mp3','url':url},timeout=30); print('loader',r.status_code,r.text[:300])
+              j=r.json(); tid=j.get('id')
+              for i in range(60):
+                  p=S.get('https://loader.to/api/progress.php',params={'id':tid},timeout=30).json(); print('loader progress',p)
+                  if p.get('download_url') and save(p['download_url']): sys.exit(0)
+                  if p.get('progress',0)>=1000: break
+                  time.sleep(5)
+          except Exception as e: print('loader err',e)
+          # vevioz
+          try:
+              r=S.get(f'https://api.vevioz.com/@api/json/mp3/{vid}',timeout=30); print('vevioz',r.status_code,r.text[:500])
+              j=r.json(); u=j.get('download') or j.get('url')
+              if u and save(u): sys.exit(0)
+          except Exception as e: print('vevioz err',e)
           # cobalt instances
           try:
               data=S.get('https://cobalt.directory/api/working?type=api',timeout=30).json()
