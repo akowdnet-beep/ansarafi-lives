@@ -22,19 +22,21 @@ jobs:
           echo "$HOME/.deno/bin" >> $GITHUB_PATH
       - name: Start PO token provider
         run: |
-          docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider || true
-          sleep 5; curl -s http://127.0.0.1:4416/ping || true
+          docker pull brainicism/bgutil-ytdlp-pot-provider
+          docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:4416/ping && break || sleep 2; done
+          docker ps; docker logs bgutil || true; curl -v http://127.0.0.1:4416/ping || true
       - name: Download audio and Arabic auto-subs
         env: {URL: '${{ inputs.url }}'}
         run: |
-          for c in android_vr tv web_safari mweb ios android default; do
+          export PATH="$HOME/.deno/bin:$PATH"
+          for c in web mweb android_vr tv web_safari default; do
             echo "CLIENT=$c"
-            yt-dlp --extractor-args "youtube:player_client=$c" -f bestaudio --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL" && break || rm -f src.*
+            yt-dlp -v --extractor-args "youtube:player_client=$c" --extractor-args 'youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416' -f bestaudio --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL" && break || rm -f src.*
           done
           ls -lh src.*
       - name: Probe opening (subs and silences, first 15 min)
         run: |
-          ls -lh
           A=$(ls src.* | grep -v '\.vtt$' | head -1); echo "AUDIO=$A"
           ffprobe -v error -show_entries format=duration,bit_rate -of default=noprint_wrappers=1 "$A" || true
           python3 - <<'PY'
@@ -63,5 +65,4 @@ jobs:
           OUT="${PREFIX}-${DATE}.m4a"
           ffmpeg -y -ss "$START" -i "$A" -vn -c:a aac -b:a 32k -ac 1 -ar 22050 -movflags +faststart "$OUT"
           ls -lh "$OUT"
-          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$OUT"
           gh release create "live-${DATE}" "$OUT" --title "$TITLE" --notes "Source: $URL | opening cut to second $START"
