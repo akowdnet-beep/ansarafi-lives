@@ -16,10 +16,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: pip install -U yt-dlp
+        run: |
+          pip install -U 'yt-dlp[default]' bgutil-ytdlp-pot-provider
+          curl -fsSL https://deno.land/install.sh | sh
+          echo "$HOME/.deno/bin" >> $GITHUB_PATH
+      - name: Start PO token provider
+        run: |
+          docker run -d --name bgutil -p 4416:4416 brainicism/bgutil-ytdlp-pot-provider || true
+          sleep 5; curl -s http://127.0.0.1:4416/ping || true
       - name: Download audio and Arabic auto-subs
         env: {URL: '${{ inputs.url }}'}
-        run: yt-dlp -f bestaudio --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL"
+        run: |
+          for c in android_vr tv web_safari mweb ios android default; do
+            echo "CLIENT=$c"
+            yt-dlp --extractor-args "youtube:player_client=$c" -f bestaudio --write-auto-subs --sub-langs 'ar.*' --sub-format vtt -o 'src.%(ext)s' "$URL" && break || rm -f src.*
+          done
+          ls -lh src.*
       - name: Probe opening (subs and silences, first 15 min)
         run: |
           ls -lh
