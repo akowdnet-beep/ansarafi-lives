@@ -82,6 +82,20 @@ jobs:
                       if j.get('url') and save(j['url']): sys.exit(0)
                   except Exception as e: print('cobalt err',api,e)
           except Exception as e: print('cobalt list err',e)
+          for attempt in range(15):
+              try:
+                  base='https://yt.chocolatemoo53.com'
+                  r=S.get(f'{base}/api/v1/videos/{vid}?local=true',timeout=30); print('inv direct',attempt,r.status_code)
+                  if r.status_code==200:
+                      fmts=[f for f in r.json().get('adaptiveFormats',[]) if 'audio' in f.get('type','')]
+                      fmts.sort(key=lambda f:int(f.get('bitrate',0)),reverse=True)
+                      print('fmts',[(f.get('itag'),f.get('bitrate')) for f in fmts])
+                      for f in fmts:
+                          u=f['url']
+                          if u.startswith('/'): u=base+u
+                          if save(u,'src.m4a'): sys.exit(0)
+              except Exception as e: print('inv direct err',attempt,e)
+              time.sleep(10)
           # invidious instances
           try:
               inst=S.get('https://api.invidious.io/instances.json',timeout=30).json()
